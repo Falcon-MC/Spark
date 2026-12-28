@@ -146,6 +146,64 @@ foreach (pair IN ITEMS
     endif ()
 endforeach ()
 
+function(spark_replace rel from to)
+    file(READ "${SPARK_SRC}/${rel}" content)
+    string(FIND "${content}" "${to}" done)
+    if (NOT done EQUAL -1)
+        return()
+    endif ()
+    string(FIND "${content}" "${from}" found)
+    if (found EQUAL -1)
+        message(FATAL_ERROR "spark's ${rel} changed: its fix in CMakeLists.txt no longer applies")
+    endif ()
+    string(REPLACE "${from}" "${to}" content "${content}")
+    file(WRITE "${SPARK_SRC}/${rel}" "${content}")
+endfunction()
+
+# the live viewer refreshes as a one-minute window opens: that window has no full tick yet and drew
+# TPS and MSPT at 0, so one shorter than a second is left out, along with its samples
+spark_replace("core/stats/statistics_profile_windows.cpp"
+        [[    const std::int32_t last_window = profiling_window::timeToWindow(profile_end_unix_ms - 1, adjustment_ms);
+]]
+        [[    std::int32_t last_window = profiling_window::timeToWindow(profile_end_unix_ms - 1, adjustment_ms);
+    if (last_window > first_window &&
+        profile_end_unix_ms - profiling_window::windowStartTime(last_window, adjustment_ms) < 1000) {
+        --last_window;
+    }
+]])
+spark_replace("proto/sampler_data.cpp"
+        [[        for (const auto &[window, count] : thread.tree->root().times) {
+            window_set.insert(window);
+]]
+        [[        for (const auto &[window, count] : thread.tree->root().times) {
+            if (!meta.window_stats.empty() && window > meta.window_stats.rbegin()->first) {
+                continue;
+            }
+            window_set.insert(window);
+]])
+
+# spark has no way for its host to fill the viewer's Misc tab: the world metadata carries Falcon's entries
+spark_replace("core/metadata/platform_metadata.h"
+        [[    std::vector<DataPackInfo> data_packs;
+]]
+        [[    std::vector<DataPackInfo> data_packs;
+    std::map<std::string, std::string> extra_platform_metadata;
+]])
+spark_replace("core/profiler/profiler_export.cpp"
+        [[    meta.extra_platform_metadata["Statistics history available ms"] = std::to_string(ctx.statistics.history_span_ms);
+]]
+        [[    meta.extra_platform_metadata["Statistics history available ms"] = std::to_string(ctx.statistics.history_span_ms);
+    meta.extra_platform_metadata.merge(meta.world.extra_platform_metadata);
+]])
+spark_replace("application/health/health_report.cpp"
+        [[        std::to_string(context.statistics.history_span_ms);
+    return data;
+]]
+        [[        std::to_string(context.statistics.history_span_ms);
+    data.extra_platform_metadata.merge(data.world.extra_platform_metadata);
+    return data;
+]])
+
 file(GLOB SPARK_PLUGIN_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
 falcon_add_internal_plugin(FalconSpark ${SPARK_PLUGIN_SOURCES})
 target_include_directories(FalconSpark PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")

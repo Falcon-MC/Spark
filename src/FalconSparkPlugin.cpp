@@ -92,7 +92,7 @@ public:
 
         mDispatcher = std::make_unique<spark::FalconDispatcher>(*this);
         mMetadata = std::make_unique<spark::FalconMetadataProvider>(getServer(), sha);
-        mNotifier = std::make_unique<spark::FalconNotifier>();
+        mNotifier = std::make_unique<spark::FalconNotifier>(getServer());
 
         mApp = std::make_unique<spark::SparkApplication>(sha, spark::profileStorageDirectory(dataFolder),
                                                          dataFolder / "activity.json", std::move(*config),

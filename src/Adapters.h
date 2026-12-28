@@ -3,11 +3,11 @@
 #include <falcon/internal/InternalPlugin.hpp>
 
 #include <atomic>
-#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <map>
 #include <string>
+#include <vector>
 
 #include "application/command/command_sender.h"
 #include "application/platform_capabilities.h"
@@ -56,6 +56,8 @@ public:
 
     void gatherWorldMetadata(WorldInfo &world, std::string_view minecraft_version) override;
 
+    std::vector<NativePluginSource> nativePluginSources() override;
+
     WorldGaugeValues worldGauges() override;
 
     std::int64_t serverUptimeSeconds() override;
@@ -77,14 +79,18 @@ private:
 
     ServerNetworkHandler &mServer;
     std::string mExecutableSha256;
-    std::chrono::steady_clock::time_point mStarted;
     PingProvider mPingProvider;
 };
 
 // sends profiler results back to whoever started the session; console output goes to the log
 class FalconNotifier : public ResultNotifier {
 public:
+    explicit FalconNotifier(ServerNetworkHandler &server) : mServer(server) {}
+
     void notify(const std::string &sender_name, const std::string &text) override;
+
+private:
+    ServerNetworkHandler &mServer;
 };
 
 }  // namespace spark
