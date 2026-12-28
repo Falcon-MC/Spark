@@ -9,8 +9,7 @@ against.
 ## Requirements
 
 - Linux
-- A Falcon with [#1018](https://github.com/Falcon-MC/Falcon/pull/1018): the plugin reads the last tick time and the
-  block actor count added there. No release has them yet, 1.0.8 included.
+- Falcon 1.1.0 or later
 - CMake 3.29, Ninja, `make`, the compiler the server was built with, zlib, OpenSSL and libcurl with their headers
 
 ## Build
@@ -28,6 +27,12 @@ With a server you built yourself, pass `-DFALCON_BUILD_DIR=/path/to/Falcon/build
 
 Put `libFalconSpark.so` and `plugin.json` in `plugins/FalconSpark/` and restart the server. `/spark` is for operators who
 manage the server.
+
+## What a profile contains
+
+Profiles and health reports are uploaded to spark's public viewer: anyone with the link can read them. Besides the
+timings, they carry the names of your worlds, plugins and packs, the game rules and where entities are. Seeds, addresses
+and passwords are not added.
 
 ## Credits and license
 

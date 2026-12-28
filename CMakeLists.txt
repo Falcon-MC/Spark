@@ -18,11 +18,11 @@ set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
 include(FetchContent)
 
-# the same commit as the one Falcon pins
+# the same version as the one Falcon pins
 set(FALCON_PLUGIN_API_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(falcon_plugin_api
         GIT_REPOSITORY https://github.com/Falcon-MC/PluginAPI.git
-        GIT_TAG 6cd162b542f42a93ad664e58165d94e835e1a4f1)
+        GIT_TAG V1.1.6)
 FetchContent_MakeAvailable(falcon_plugin_api)
 
 # the four header-only/library deps spark's CMakeLists find_package()s with no conan here
