@@ -1,0 +1,110 @@
+name: Build
+
+# An internal plugin only loads in the Falcon release it was built against. A tag builds it for the version below and
+# publishes it; running this workflow by hand on a tag, with another Falcon version, adds that build to its release.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      falcon:
+        description: Falcon version to build for (e.g. 1.1.1)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  FALCON_VERSION: ${{ inputs.falcon || '1.1.1' }}
+
+jobs:
+  build:
+    name: Linux
+    # the machine Falcon's Linux releases are built on: the server refuses a plugin made with another compiler
+    runs-on: ubuntu-22.04
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build zlib1g-dev libssl-dev
+
+      - name: Download Falcon
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$FALCON_VERSION" | grep -Eq '^[0-9]+(\.[0-9]+)+$'
+          mkdir falcon
+          cd falcon
+          gh release download "v$FALCON_VERSION" -R Falcon-MC/Falcon -p 'FalconSDK-linux.tar.gz*' -p 'FalconServer-linux-x64*'
+          sha256sum -c FalconSDK-linux.tar.gz.sha256 FalconServer-linux-x64.sha256
+          tar xzf FalconSDK-linux.tar.gz
+          chmod +x FalconServer-linux-x64
+          cat FalconSDK-linux/README.txt
+
+      - name: Build
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DFALCON_SDK_DIR="$PWD/falcon/FalconSDK-linux"
+          cmake --build build --parallel -- -k 0
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          mkdir -p dist/FalconSpark
+          cp build/libFalconSpark.so plugin.json LICENSE dist/FalconSpark/
+          strip --strip-debug dist/FalconSpark/libFalconSpark.so
+          ldd dist/FalconSpark/libFalconSpark.so
+          cd dist
+          zip -r "FalconSpark-falcon-$FALCON_VERSION-linux-x64.zip" FalconSpark
+          sha256sum ./*.zip > "FalconSpark-falcon-$FALCON_VERSION-linux-x64.zip.sha256"
+
+      - name: Record a profile in the server
+        run: |
+          mkdir -p run/plugins
+          cp -r dist/FalconSpark run/plugins/
+          bash .github/scripts/record-profile.sh run falcon/FalconServer-linux-x64
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FalconSpark-falcon-${{ env.FALCON_VERSION }}
+          path: dist/*.zip*
+          if-no-files-found: error
+
+  release:
+    name: Release
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          cat > notes.md <<NOTES
+          The spark profiler for Falcon, on Linux.
+
+          Take the zip named after **your exact Falcon version**, extract it into the server's \`plugins\` folder and restart.
+          Then run \`/spark\`.
+
+          Profiles are uploaded to spark's public viewer: anyone with the link can read them.
+          NOTES
+          gh release view "$TAG" > /dev/null 2>&1 \
+            || gh release create "$TAG" --verify-tag --title "FalconSpark ${TAG#v}" --notes-file notes.md --generate-notes
+          gh release upload "$TAG" dist/* --clobber

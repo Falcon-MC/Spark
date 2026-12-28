@@ -18,6 +18,10 @@ set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
 include(FetchContent)
 
+# before anything looks for them: the first lookup decides for the whole build
+set(OPENSSL_USE_STATIC_LIBS ON)
+set(ZLIB_USE_STATIC_LIBS ON)
+
 # the same version as the one Falcon pins
 set(FALCON_PLUGIN_API_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(falcon_plugin_api
@@ -57,7 +61,27 @@ set(LIBUNWIND_INCLUDE_DIRS "${SPARK_LIBUNWIND_INSTALL}/include" CACHE PATH "" FO
 set(SPARK_LIBUNWIND_INCLUDE_DIR "${SPARK_LIBUNWIND_INSTALL}/include" CACHE PATH "" FORCE)
 file(MAKE_DIRECTORY "${SPARK_LIBUNWIND_INSTALL}/include")
 
-FetchContent_MakeAvailable(concurrentqueue tomlplusplus nlohmann_json cpptrace)
+# spark formats its messages with <format>, which the gcc of Falcon's releases does not have
+FetchContent_Declare(fmt
+        GIT_REPOSITORY https://github.com/fmtlib/fmt.git
+        GIT_TAG 11.2.0)
+
+FetchContent_MakeAvailable(concurrentqueue tomlplusplus nlohmann_json cpptrace fmt)
+
+# curl, OpenSSL and zlib go into the plugin: the server exports the OpenSSL and zlib it carries, and the shared ones of
+# the system would be mixed with them. The curl of Ubuntu 22.04 is also too old for spark
+foreach (option IN ITEMS BUILD_SHARED_LIBS BUILD_CURL_EXE BUILD_TESTING BUILD_LIBCURL_DOCS BUILD_MISC_DOCS
+        ENABLE_CURL_MANUAL CURL_USE_LIBPSL CURL_USE_LIBSSH2 CURL_BROTLI CURL_ZSTD USE_NGHTTP2 USE_LIBIDN2)
+    set(${option} OFF CACHE BOOL "" FORCE)
+endforeach ()
+foreach (option IN ITEMS BUILD_STATIC_LIBS CURL_USE_OPENSSL CURL_DISABLE_INSTALL HTTP_ONLY)
+    set(${option} ON CACHE BOOL "" FORCE)
+endforeach ()
+FetchContent_Declare(CURL
+        GIT_REPOSITORY https://github.com/curl/curl.git
+        GIT_TAG curl-8_15_0
+        GIT_SHALLOW TRUE
+        OVERRIDE_FIND_PACKAGE)
 
 if (NOT TARGET concurrentqueue::concurrentqueue)
     add_library(concurrentqueue::concurrentqueue ALIAS concurrentqueue)
@@ -204,6 +228,11 @@ spark_replace("application/health/health_report.cpp"
     return data;
 ]])
 
+spark_replace("application/command/command_sender.h" "#include <format>" "#include <fmt/format.h>")
+spark_replace("application/command/command_sender.h"
+        "std::vformat(fmt, std::make_format_args(args...))" "::fmt::vformat(fmt, ::fmt::make_format_args(args...))")
+target_link_libraries(spark_application PUBLIC fmt::fmt-header-only)
+
 file(GLOB SPARK_PLUGIN_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
 falcon_add_internal_plugin(FalconSpark ${SPARK_PLUGIN_SOURCES})
 target_include_directories(FalconSpark PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -214,7 +243,8 @@ target_include_directories(FalconSpark PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src"
 # per-arch archive would duplicate its members
 target_link_libraries(FalconSpark PRIVATE spark_application
         "-Wl,--whole-archive" "${SPARK_LIBUNWIND_STATIC}" "-Wl,--no-whole-archive")
-target_link_options(FalconSpark PRIVATE "-Wl,--as-needed")
+# the libraries it carries stay its own: neither the server's nor the system's copies are used in their place
+target_link_options(FalconSpark PRIVATE "-Wl,--as-needed" "-Wl,--exclude-libs,ALL")
 set_target_properties(FalconSpark PROPERTIES CXX_STANDARD 20)
 
 # whatever includes libunwind.h waits for the build that makes it
